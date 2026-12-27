@@ -26,6 +26,10 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +65,9 @@ fun WeatherScreen(
     onPlaceSelected: (SavedPlace) -> Unit,
     onUseCurrentLocation: () -> Unit,
     onRemoveRecent: (SavedPlace) -> Unit,
-    onSearchClosed: () -> Unit
+    onSearchClosed: () -> Unit,
+    isPullRefreshing: Boolean = false,
+    onPullRefresh: () -> Unit = onRefresh
 ) {
     var searchOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -119,6 +125,8 @@ fun WeatherScreen(
             else -> WeatherContent(
                 state = state,
                 onRefresh = onRefresh,
+                isPullRefreshing = isPullRefreshing,
+                onPullRefresh = onPullRefresh,
                 onLocationClick = { searchOpen = true },
                 onUseCurrentLocation = onUseCurrentLocation
             )
@@ -126,14 +134,35 @@ fun WeatherScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WeatherContent(
     state: WeatherUiState,
     onRefresh: () -> Unit,
     onLocationClick: () -> Unit,
-    onUseCurrentLocation: () -> Unit
+    onUseCurrentLocation: () -> Unit,
+    isPullRefreshing: Boolean,
+    onPullRefresh: () -> Unit
 ) {
     val onBg = MaterialTheme.colorScheme.onBackground
+    // Pull down anywhere on the page to reload. Nested scrolling means the vertical
+    // list triggers it, while sideways swipes on the hourly strip do not.
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = isPullRefreshing,
+        onRefresh = onPullRefresh,
+        modifier = Modifier.fillMaxSize(),
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = isPullRefreshing,
+                modifier = Modifier.align(Alignment.TopCenter),
+                containerColor = MaterialTheme.colorScheme.surface,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+    ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 20.dp)
@@ -330,6 +359,7 @@ private fun WeatherContent(
                 color = onBg.copy(alpha = 0.3f)
             )
         }
+    }
     }
 }
 

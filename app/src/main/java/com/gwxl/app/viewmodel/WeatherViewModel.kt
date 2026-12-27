@@ -3,6 +3,7 @@ package com.gwxl.app.viewmodel
 import android.annotation.SuppressLint
 import android.app.Application
 import android.location.Geocoder
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.android.gms.location.LocationServices
@@ -41,12 +42,48 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
     private var refreshJob: Job? = null
     private var searchJob: Job? = null
 
+    /** elapsedRealtime of the last refresh attempt (success or failure); 0 = none yet. */
+    private var lastAttemptAt = 0L
+    /** elapsedRealtime of the last successful weather fetch; 0 = none yet. */
+    private var lastSuccessAt = 0L
+    private var refreshGeneration = 0
+
+    /** True while a pull-down refresh is running (drives the pull-to-refresh spinner). */
+    private val _isPullRefreshing = MutableStateFlow(false)
+    val isPullRefreshing: StateFlow<Boolean> = _isPullRefreshing.asStateFlow()
     private val _search = MutableStateFlow(SearchUiState(recents = locationStore.recents()))
     val search: StateFlow<SearchUiState> = _search.asStateFlow()
 
+    /**
+     * Called when the app comes to the foreground. Reloads the active location if the
+     * last successful fetch is more than [STALE_AFTER_MS] old (or never succeeded and the
+     * last attempt is older than that), unless a refresh is already running. The initial
+     * load on cold start counts as an attempt, so this never double-fetches at launch.
+     */
+    fun refreshIfStale() {
+        if (refreshJob?.isActive == true) return
+        if (lastAttemptAt == 0L) {
+            // Nothing loaded yet (e.g. the process was killed and the activity restored).
+            refresh()
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        val reference = if (lastSuccessAt != 0L) lastSuccessAt else lastAttemptAt
+        if (now - reference > STALE_AFTER_MS) refresh()
+    }
+
+    /** Pull-down refresh: always fetches right away, regardless of data age. */
+    fun pullRefresh() {
+        _isPullRefreshing.value = true
+        refresh()
+    }
+
     fun refresh() {
+        lastAttemptAt = SystemClock.elapsedRealtime()
+        val generation = ++refreshGeneration
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+          try {
             _state.value = _state.value.copy(isLoading = true, error = null)
             try {
                 val picked = locationStore.selected()
@@ -70,6 +107,7 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
 
                 repository.fetchWeather(lat, lon).fold(
                     onSuccess = { response ->
+                        lastSuccessAt = SystemClock.elapsedRealtime()
                         _state.value = repository.mapToUi(response, name)
                             .copy(usingCurrentLocation = picked == null)
                     },
@@ -88,7 +126,17 @@ class WeatherViewModel(application: Application) : AndroidViewModel(application)
                     error = e.message ?: "Something went wrong"
                 )
             }
+          } finally {
+              // Only the newest refresh clears the pull spinner, so a cancelled older
+              // one can't hide the spinner of the refresh that replaced it.
+              if (generation == refreshGeneration) _isPullRefreshing.value = false
+          }
         }
+    }
+
+    companion object {
+        /** Data older than this is refreshed automatically when the app returns to the foreground. */
+        const val STALE_AFTER_MS = 10 * 60 * 1000L
     }
 
     // --- Location search ---
